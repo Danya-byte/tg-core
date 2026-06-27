@@ -1,0 +1,5 @@
+*.exe
+*.log
+WinDivert.dll
+WinDivert64.sys
+secrets.txt
