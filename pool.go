@@ -35,7 +35,7 @@ func initPools(size int) {
 			domains: wsDomains(dc),
 			ch:      make(chan pooledWS, size),
 			size:    size,
-			maxAge:  10 * time.Second,
+			maxAge:  60 * time.Second,
 		}
 		pools[dc] = p
 		go p.fill()

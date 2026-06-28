@@ -12,12 +12,28 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
 )
+
+// openBrowser launches the OS default browser at url (best-effort; capture also
+// works if the user opens the URL by hand). Small delay so the listener is up.
+func openBrowser(url string) {
+	time.Sleep(400 * time.Millisecond)
+	switch runtime.GOOS {
+	case "windows":
+		exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	case "darwin":
+		exec.Command("open", url).Start()
+	default:
+		exec.Command("xdg-open", url).Start()
+	}
+}
 
 func fingerprintPath() string {
 	dir, err := os.UserConfigDir()
@@ -90,10 +106,13 @@ func runCapture(port int) {
 		fmt.Println("capture: listen failed:", err)
 		return
 	}
+	url := fmt.Sprintf("https://localhost:%d/", port)
 	fmt.Println("================ fingerprint capture ================")
-	fmt.Println("  Open this in YOUR browser (a security/connection error is EXPECTED):")
-	fmt.Printf("    https://localhost:%d/\n", port)
+	fmt.Println("  Opening your default browser (a security/connection error is EXPECTED):")
+	fmt.Printf("    %s\n", url)
+	fmt.Println("  If it didn't open, paste that URL into YOUR browser manually.")
 	fmt.Println("  Waiting for the browser's TLS ClientHello...")
+	go openBrowser(url)
 	for {
 		c, err := ln.Accept()
 		if err != nil {

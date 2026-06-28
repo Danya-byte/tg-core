@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const socketBufSize = 256 * 1024
+const socketBufSize = 512 * 1024
 
 // WinDivert filter for Telegram voice/video call traffic (STUN + UDP to Telegram ranges).
 const defaultCallsFilter = "outbound and udp and (udp.DstPort == 3478 or udp.SrcPort == 3478 or " +
@@ -76,7 +76,7 @@ func main() {
 	logPath := flag.String("log", "", "also append logs to this file")
 	secretsFile := flag.String("secrets-file", "", "file with one 32-hex secret per line (default: config dir)")
 	genN := flag.Int("gen", 0, "ensure at least N secrets exist (generate missing)")
-	poolSize := flag.Int("pool", 2, "warm WS connections per DC (0 = off)")
+	poolSize := flag.Int("pool", 3, "warm WS connections per DC (0 = off)")
 	fakeTLSDomain := flag.String("fake-tls-domain", "", "masking domain for fake-TLS (ee) links/probes, e.g. www.microsoft.com")
 	calls := flag.Bool("calls", false, "enable WinDivert UDP/STUN desync for voice/video calls (needs admin + WinDivert.dll)")
 	callsTTL := flag.Int("calls-ttl", 4, "TTL for fake call decoy packets")
@@ -84,7 +84,7 @@ func main() {
 	callsFilter := flag.String("calls-filter", defaultCallsFilter, "WinDivert filter for call traffic")
 	capturePort := flag.Int("capture", 0, "capture YOUR browser's TLS fingerprint on this port then exit (e.g. -capture 2444)")
 	cover := flag.Bool("cover", false, "browser-like h2 cover traffic to web.telegram.org (defensive blending)")
-	coverIv := flag.Int("cover-interval", 60, "average seconds between cover fetches")
+	coverIv := flag.Int("cover-interval", 150, "average seconds between cover fetches")
 	var secretFlags multiFlag
 	flag.Var(&secretFlags, "secret", "explicit MTProto secret (32 hex), repeatable")
 	var targetFlags multiFlag
@@ -126,12 +126,20 @@ func main() {
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(*host, strconv.Itoa(*port)))
 	if err != nil {
-		log.Fatalf("listen: %v", err)
+		if strings.Contains(strings.ToLower(err.Error()), "address") &&
+			(strings.Contains(strings.ToLower(err.Error()), "in use") ||
+				strings.Contains(strings.ToLower(err.Error()), "only one usage")) {
+			log.Printf("port %d is already in use - tg-native is probably already running.", *port)
+			log.Printf("  -> stop the other instance (run stop.bat) or start with another port (-port NNNN).")
+			os.Exit(1)
+		}
+		log.Fatalf("listen on %s:%d: %v", *host, *port, err)
 	}
 
 	lh := linkHost(*host)
 	fmt.Println(strings.Repeat("=", 64))
 	fmt.Println("  tg-native - MTProto <-> WebSocket gateway bridge (multi-user)")
+	fmt.Println("  https://github.com/Danya-byte/tg-core")
 	fmt.Printf("  Listening:  %s:%d   pool=%d   secrets=%d\n", *host, *port, *poolSize, len(secrets))
 	fpSrc := "built-in default (run -capture to match your browser)"
 	if usingCapturedFingerprint() {
@@ -170,7 +178,7 @@ func handleClient(client net.Conn, secrets [][]byte, maskDomain string) {
 	}
 	label := client.RemoteAddr().String()
 
-	client.SetReadDeadline(time.Now().Add(15 * time.Second))
+	client.SetReadDeadline(time.Now().Add(10 * time.Second))
 
 	var stream io.ReadWriteCloser = client
 	hs := make([]byte, handshakeLen)
@@ -285,7 +293,7 @@ func bridgeWS(client io.ReadWriteCloser, ws *wsConn, ctx *cryptoCtx, sp *msgSpli
 
 	go func() {
 		defer stop()
-		buf := make([]byte, 65536)
+		buf := make([]byte, 128*1024)
 		for {
 			n, err := client.Read(buf)
 			if n > 0 {
@@ -336,7 +344,7 @@ func bridgeTCP(client io.ReadWriteCloser, remote net.Conn, ctx *cryptoCtx, label
 
 	go func() {
 		defer stop()
-		buf := make([]byte, 65536)
+		buf := make([]byte, 128*1024)
 		for {
 			n, err := client.Read(buf)
 			if n > 0 {
@@ -355,7 +363,7 @@ func bridgeTCP(client io.ReadWriteCloser, remote net.Conn, ctx *cryptoCtx, label
 	}()
 	go func() {
 		defer stop()
-		buf := make([]byte, 65536)
+		buf := make([]byte, 128*1024)
 		for {
 			n, err := remote.Read(buf)
 			if n > 0 {
